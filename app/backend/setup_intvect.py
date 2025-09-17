@@ -3,8 +3,17 @@ import logging
 import os
 import subprocess
 
+from rich.logging import RichHandler
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(message)s",
+    handlers=[RichHandler(rich_tracebacks=True)]
+)
+logger = logging.getLogger("setup")
+
 from azure.core.exceptions import ResourceExistsError
-from azure.identity import AzureDeveloperCliCredential
+from azure.core.credentials import AzureKeyCredential
 from azure.search.documents.indexes import SearchIndexClient, SearchIndexerClient
 from azure.search.documents.indexes.models import (
     AzureOpenAIEmbeddingSkill,
@@ -42,26 +51,20 @@ from azure.storage.blob import BlobServiceClient
 from dotenv import load_dotenv
 from rich.logging import RichHandler
 
+load_dotenv()
 
 def load_azd_env():
-    """Get path to current azd env file and load file using python-dotenv"""
-    result = subprocess.run("azd env list -o json", shell=True, capture_output=True, text=True)
-    if result.returncode != 0:
-        raise Exception("Error loading azd env")
-    env_json = json.loads(result.stdout)
-    env_file_path = None
-    for entry in env_json:
-        if entry["IsDefault"]:
-            env_file_path = entry["DotEnvPath"]
-    if not env_file_path:
-        raise Exception("No default azd env file found")
-    logger.info(f"Loading azd env from {env_file_path}")
+    """Load environment variables from .env file"""
+    env_file_path = os.path.join(os.path.dirname(__file__), ".env")
+    if not os.path.exists(env_file_path):
+        raise Exception(f"No .env file found at {env_file_path}")
     load_dotenv(env_file_path, override=True)
 
 
-def setup_index(azure_credential, index_name, azure_search_endpoint, azure_storage_connection_string, azure_storage_container, azure_openai_embedding_endpoint, azure_openai_embedding_deployment, azure_openai_embedding_model, azure_openai_embeddings_dimensions):
-    index_client = SearchIndexClient(azure_search_endpoint, azure_credential)
-    indexer_client = SearchIndexerClient(azure_search_endpoint, azure_credential)
+def setup_index(api_key, index_name, azure_search_endpoint, azure_storage_connection_string, azure_storage_container, azure_openai_embedding_endpoint, azure_openai_embedding_deployment, azure_openai_embedding_model, azure_openai_embeddings_dimensions):
+    credential = AzureKeyCredential(api_key)
+    index_client = SearchIndexClient(azure_search_endpoint, credential)
+    indexer_client = SearchIndexerClient(azure_search_endpoint, credential)
 
     data_source_connections = indexer_client.get_data_source_connections()
     if index_name in [ds.name for ds in data_source_connections]:
@@ -224,26 +227,26 @@ if __name__ == "__main__":
     load_azd_env()
 
     logger.info("Checking if we need to set up Azure AI Search index...")
-    if os.environ.get("AZURE_SEARCH_REUSE_EXISTING") == "true":
+    if os.getenv("AZURE_SEARCH_REUSE_EXISTING") == "true":
         logger.info("Since an existing Azure AI Search index is being used, no changes will be made to the index.")
         exit()
     else:
         logger.info("Setting up Azure AI Search index and integrated vectorization...")
 
     # Used to name index, indexer, data source and skillset
-    AZURE_SEARCH_INDEX = os.environ["AZURE_SEARCH_INDEX"]
-    AZURE_OPENAI_EMBEDDING_ENDPOINT = os.environ["AZURE_OPENAI_ENDPOINT"]
-    AZURE_OPENAI_EMBEDDING_DEPLOYMENT = os.environ["AZURE_OPENAI_EMBEDDING_DEPLOYMENT"]
-    AZURE_OPENAI_EMBEDDING_MODEL = os.environ["AZURE_OPENAI_EMBEDDING_MODEL"]
+    AZURE_SEARCH_INDEX = os.getenv("AZURE_SEARCH_INDEX")
+    AZURE_OPENAI_EMBEDDING_ENDPOINT = os.getenv("AZURE_OPENAI_ENDPOINT")
+    AZURE_OPENAI_EMBEDDING_DEPLOYMENT = os.getenv("AZURE_OPENAI_EMBEDDING_DEPLOYMENT")
+    AZURE_OPENAI_EMBEDDING_MODEL = os.getenv("AZURE_OPENAI_EMBEDDING_MODEL")
     EMBEDDINGS_DIMENSIONS = 3072
-    AZURE_SEARCH_ENDPOINT = os.environ["AZURE_SEARCH_ENDPOINT"]
-    AZURE_STORAGE_ENDPOINT = os.environ["AZURE_STORAGE_ENDPOINT"]
-    AZURE_STORAGE_CONNECTION_STRING = os.environ["AZURE_STORAGE_CONNECTION_STRING"]
-    AZURE_STORAGE_CONTAINER = os.environ["AZURE_STORAGE_CONTAINER"]
+    AZURE_SEARCH_ENDPOINT = os.getenv("AZURE_SEARCH_ENDPOINT")
+    AZURE_STORAGE_ENDPOINT = os.getenv("AZURE_STORAGE_ENDPOINT")
+    AZURE_STORAGE_CONNECTION_STRING = os.getenv("AZURE_STORAGE_CONNECTION_STRING")
+    AZURE_STORAGE_CONTAINER = os.getenv("AZURE_STORAGE_CONTAINER")
 
-    azure_credential = AzureDeveloperCliCredential(tenant_id=os.environ["AZURE_TENANT_ID"], process_timeout=60)
+    api_key = os.getenv("AZURE_SEARCH_API_KEY")
 
-    setup_index(azure_credential,
+    setup_index(api_key,
         index_name=AZURE_SEARCH_INDEX, 
         azure_search_endpoint=AZURE_SEARCH_ENDPOINT,
         azure_storage_connection_string=AZURE_STORAGE_CONNECTION_STRING,
@@ -253,7 +256,7 @@ if __name__ == "__main__":
         azure_openai_embedding_model=AZURE_OPENAI_EMBEDDING_MODEL,
         azure_openai_embeddings_dimensions=EMBEDDINGS_DIMENSIONS)
 
-    upload_documents(azure_credential,
+    upload_documents(api_key,
         indexer_name=AZURE_SEARCH_INDEX,
         azure_search_endpoint=AZURE_SEARCH_ENDPOINT,
         azure_storage_endpoint=AZURE_STORAGE_ENDPOINT,
