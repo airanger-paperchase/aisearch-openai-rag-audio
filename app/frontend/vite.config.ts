@@ -17,11 +17,48 @@ export default defineConfig({
         }
     },
     server: {
+        port: 5173,
         proxy: {
             "/realtime": {
                 target: "ws://localhost:8765",
                 ws: true,
                 rewriteWsOrigin: true
+            },
+            "/make-call": {
+                target: "http://localhost:8765",
+                changeOrigin: true,
+                secure: false,
+                configure: (proxy, options) => {
+                    proxy.on("error", (err, req, res) => {
+                        console.log("proxy error", err);
+                    });
+                    proxy.on("proxyReq", (proxyReq, req, res) => {
+                        console.log("Sending Request to the Target:", req.method, req.url);
+                    });
+                    proxy.on("proxyRes", (proxyRes, req, res) => {
+                        console.log("Received Response from the Target:", proxyRes.statusCode, req.url);
+                    });
+                }
+            },
+            "/outgoing-call": {
+                target: "http://localhost:8765",
+                changeOrigin: true
+            },
+            "/recording-status": {
+                target: "http://localhost:8765",
+                changeOrigin: true
+            },
+            "/send-sms": {
+                target: "http://localhost:8765",
+                changeOrigin: true
+            },
+            "/appointments": {
+                target: "http://localhost:8765",
+                changeOrigin: true
+            },
+            "/coaches": {
+                target: "http://localhost:8765",
+                changeOrigin: true
             }
         }
     }

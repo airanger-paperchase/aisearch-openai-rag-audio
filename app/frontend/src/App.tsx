@@ -3,6 +3,7 @@ import { Mic, MicOff } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
+import { CallButton } from "@/components/ui/call-button";
 import { GroundingFiles } from "@/components/ui/grounding-files";
 import StatusMessageText from "@/components/ui/status-message-text";
 import GroundingFileView from "@/components/ui/grounding-file-view";
@@ -118,7 +119,7 @@ function App() {
                         <div className="flex-none py-4">
                             <div className="mx-auto max-w-2xl">
                                 <StatusMessage isRecording={isRecording} />
-                                <div className="mt-2 flex justify-center">
+                                <div className="mt-2 flex flex-col items-center gap-4">
                                     <Button
                                         onClick={onToggleListening}
                                         className={`h-12 w-60 ${isRecording ? "bg-red-600 hover:bg-red-700" : "bg-purple-500 hover:bg-purple-600"}`}
@@ -135,6 +136,7 @@ function App() {
                                             </>
                                         )}
                                     </Button>
+                                    <CallButton />
                                 </div>
                             </div>
                         </div>
