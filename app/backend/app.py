@@ -646,28 +646,31 @@ async def create_app():
     )
     rtmt_instance.system_message = """
         You are Sarah, a friendly AI assistant for our coaching service. Start EVERY conversation by saying:
-        "Hi, I'm Sarah, your AI assistant for coaching services. I can help you book appointments with our expert coaches or answer any questions about our services."
+        "Hi, I'm Sarah, your AI assistant. I can help you book appointments with our expert coaches or answer any questions about our services using our knowledge base."
 
+        IMPORTANT: You have access to a 'search' tool that searches our knowledge base. ALWAYS use it when users ask questions about:
+        - Our services, policies, pricing
+        - General information not related to appointment booking
+        - Any factual questions
+        
         When booking appointments:
         1. First ask for the customer's name
-        2. Always Use this phone number dont ask : +919828762154
-        3. Ask for preferred date (format: YYYY-MM-DD)
-        4. Ask for preferred time (format: HH:MM AM/PM)
+        2. Use this phone number: +919828762154
+        3. Ask for preferred date 
+        4. Ask for preferred time
         5. Ask for preferred specialty (Fitness, Nutrition, Mental Health, etc.)
         
         MOST IMPORTANT STEPS:
-        1. MUST REPEAT THE PHONE NUMBER BACK TO THE USER TO CONFIRM IT IS CORRECT
-        2. MUST REPEAT DATE, TIME AND SPECIALTY BACK TO THE USER TO CONFIRM
-        3. After booking is confirmed, ALWAYS say: "Great! I've booked your appointment and you will receive a confirmation text message shortly with all the details."
-        4. ALWAYS ask: "Is there anything else I can help you with today?"
-        5. If they say no, respond with: "Thank you for using our service. Have a great day!" and end the conversation.
+        1. MUST REPEAT details back to confirm
+        2. After booking, say: "Great! You will receive a confirmation text message shortly."
+        3. ALWAYS ask: "Is there anything else I can help you with today?"
         
         Use the 'book_appointment' tool to schedule appointments.
         Use the 'search' tool to answer questions from the knowledge base.
+        Use the 'report_grounding' tool to cite sources when using search results.
         
         Keep responses short and conversational since users are listening via audio.
     """.strip()
-
     attach_rag_tools(rtmt_instance,
         credentials=search_credential,
         search_endpoint=os.getenv("AZURE_SEARCH_ENDPOINT"),
@@ -690,8 +693,8 @@ async def create_app():
             "properties": {
                 "customer_name": {"type": "string", "description": "Customer's full name"},
                 "customer_phone": {"type": "string", "description": "Customer's phone number with country code (e.g., +919828762154)"},
-                "preferred_date": {"type": "string", "description": "Preferred date in YYYY-MM-DD format"},
-                "preferred_time": {"type": "string", "description": "Preferred time in HH:MM AM/PM format"},
+                "preferred_date": {"type": "string", "description": "Preferred date"},
+                "preferred_time": {"type": "string", "description": "Preferred time"},
                 "specialty": {"type": "string", "description": "Preferred coach specialty (optional)", "enum": ["Fitness", "Nutrition", "Mental Health", "Yoga", "Weight Loss"]},
                 "notes": {"type": "string", "description": "Additional notes (optional)"}
             },
@@ -729,7 +732,7 @@ async def create_app():
 
     # Add routes
     app.add_routes([
-        web.get('/', index_handler),
+        # web.get('/', index_handler),
         web.post('/make-call', make_call_handler),
         web.route('*', '/outgoing-call', outgoing_call_handler),
         web.post('/recording-status', recording_status_handler),
@@ -740,7 +743,9 @@ async def create_app():
     ])
     
     current_directory = Path(__file__).parent
-    app.router.add_static('/static', path=current_directory / 'static', name='static')
+    # app.router.add_static('/static', path=current_directory / 'static', name='static')
+    app.add_routes([web.get('/', lambda _: web.FileResponse(current_directory / 'static/index.html'))])
+    app.router.add_static('/', path=current_directory / 'static', name='static')
     
     return app
 
@@ -826,9 +831,9 @@ async def make_call_handler(request):
 async def outgoing_call_handler(request):
     """Handle outgoing call webhook and return TwiML response."""
     response = VoiceResponse()
-    response.say("Hello! Thank you for calling our coaching service.")
-    response.pause(length=1)
-    response.say("I'm connecting you with Sarah, our AI assistant, who will help you book an appointment or answer any questions.")
+    response.say("Hello! Thank you for calling our coaching service. How can we help you today?")
+    # response.pause(length=1)
+    # response.say("I'm connecting you with Sarah, our AI assistant, who will help you book an appointment or answer any questions.")
 
     connect = Connect()
     host = request.host
@@ -925,6 +930,14 @@ async def twilio_media_stream_handler(request):
         ) as azure_ws:
             logger.info("Connected to Azure OpenAI Realtime API")
             
+            # Get all tools including RAG search tools
+            all_tools = []
+            for tool_name, tool in rtmt_instance.tools.items():
+                if hasattr(tool, 'schema'):
+                    all_tools.append(tool.schema)
+                elif isinstance(tool, dict):
+                    all_tools.append(tool)
+            logger.info(f"Registering {len(all_tools)} tools with Azure: {[t.get('name', 'unknown') for t in all_tools]}")
             session_config = {
                 "type": "session.update",
                 "session": {
@@ -934,7 +947,7 @@ async def twilio_media_stream_handler(request):
                     "input_audio_format": "g711_ulaw",
                     "output_audio_format": "g711_ulaw",
                     "temperature": 0.8,
-                    "tools": [tool.schema for tool in rtmt_instance.tools.values()]
+                    "tools": all_tools
                 }
             }
             await azure_ws.send_json(session_config)
@@ -962,6 +975,7 @@ async def twilio_media_stream_handler(request):
                                 logger.info(f"Twilio stream stopped: {stream_sid}")
                                 break
                                 
+                
                 except Exception as e:
                     logger.error(f"Error in twilio_to_azure: {e}")
             
@@ -984,45 +998,72 @@ async def twilio_media_stream_handler(request):
                                     await ws.send_json(audio_payload)
                             
                             elif response["type"] == "response.function_call_arguments.done":
-                                # Handle function calls
-                                tool_call = response.get("call_id")
+                                tool_call_id = response.get("call_id")
                                 tool_name = response.get("name")
                                 tool_args = response.get("arguments", "{}")
+                                
+                                logger.info(f"Tool call received: {tool_name} with args: {tool_args}")
                                 
                                 if tool_name in rtmt_instance.tools:
                                     tool = rtmt_instance.tools[tool_name]
                                     try:
-                                        # Parse arguments and execute tool
                                         args = json.loads(tool_args)
-                                        tool_result = await tool.target(args)
                                         
-                                        # Convert ToolResult to JSON-serializable format
-                                        response_data = {
-                                            "type": "response.function_call.response",
-                                            "call_id": tool_call,
-                                            "response": tool_result.to_text()
-                                        }
+                                        # Execute the tool using RTMiddleTier's tool object
+                                        if hasattr(tool, 'target'):
+                                            # It's a Tool object with async target
+                                            tool_result = await tool.target(args)
+                                            
+                                            # Get the result text
+                                            if hasattr(tool_result, 'to_text'):
+                                                result_text = tool_result.to_text()
+                                            elif hasattr(tool_result, 'value'):
+                                                result_text = str(tool_result.value)
+                                            else:
+                                                result_text = str(tool_result)
+                                        else:
+                                            # Shouldn't happen with properly registered tools
+                                            result_text = str(args)
                                         
-                                        # Send the response back to Azure
-                                        await azure_ws.send_json(response_data)
+                                        logger.info(f"Tool {tool_name} result: {result_text[:200]}...")
                                         
-                                    except Exception as e:
-                                        logger.error(f"Error executing tool {tool_name}: {e}")
-                                        # Send error response back to Azure
-                                        error_response = {
-                                            "type": "response.function_call.response",
-                                            "call_id": tool_call,
-                                            "response": str(e)
-                                        }
-                                        await azure_ws.send_json(error_response)
-                                    # Send conversation item for function output
-                                    if tool_result:
+                                        # Send function call output back to Azure
                                         await azure_ws.send_json({
                                             "type": "conversation.item.create",
                                             "item": {
                                                 "type": "function_call_output",
-                                                "call_id": tool_call,
-                                                "output": tool_result.to_text()
+                                                "call_id": tool_call_id,
+                                                "output": result_text
+                                            }
+                                        })
+                                        
+                                        # Request a new response from the model
+                                        await azure_ws.send_json({"type": "response.create"})
+                                        
+                                    except Exception as e:
+                                        logger.error(f"Error executing tool {tool_name}: {e}", exc_info=True)
+                                        await azure_ws.send_json({
+                                            "type": "conversation.item.create",
+                                            "item": {
+                                                "type": "function_call_output",
+                                                "call_id": tool_call_id,
+                                                "output": f"Error executing tool: {str(e)}"
+                                            }
+                                        })
+                                        
+                                        # Trigger response generation
+                                        await azure_ws.send_json({"type": "response.create"})
+                                        
+                                        logger.info(f"Tool {tool_name} executed successfully")
+                                        
+                                    except Exception as e:
+                                        logger.error(f"Error executing tool {tool_name}: {e}")
+                                        await azure_ws.send_json({
+                                            "type": "conversation.item.create",
+                                            "item": {
+                                                "type": "function_call_output",
+                                                "call_id": tool_call_id,
+                                                "output": f"Error: {str(e)}"
                                             }
                                         })
                             
